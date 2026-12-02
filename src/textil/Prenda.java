@@ -1,6 +1,8 @@
 package textil;
 
 public abstract class Prenda {
+    public static final String ACTIVO = "Activo";
+    public static final String DESCONTINUADO = "Descontinuado";
 
     protected String codigo, nombre, tipo, tela, estado;
 

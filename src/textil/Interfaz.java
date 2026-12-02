@@ -8,13 +8,18 @@ import java.time.format.DateTimeParseException;
 
 public class Interfaz extends JFrame {
 
+    private static final String CANCELADO = "Operación cancelada";
+
     private SistemaTextil sistema;
     private Empleado usuario;
     private JTabbedPane tabs;
 
+    // Modelos de las tablas. Quedan en null si el rol no tiene esa pestaña.
+    private DefaultTableModel mEmpleados, mPrendas, mClientes, mTelas, mInsumos, mPedidos, mProduccion;
+
     public Interfaz(SistemaTextil s, Empleado e) {
-        sistema=s;
-        usuario=e;
+        sistema = s;
+        usuario = e;
         setTitle("Sistema de Gestión Textil - Gamarra");
         setSize(1050, 680);
         setLocationRelativeTo(null);
@@ -23,23 +28,30 @@ public class Interfaz extends JFrame {
     }
 
     private void construir() {
-        JPanel top=new JPanel(new BorderLayout());
+        JPanel top = new JPanel(new BorderLayout());
         top.setBackground(new Color(35, 83, 62));
-        JLabel titulo=new JLabel("  SISTEMA DE GESTIÓN TEXTIL     |     "+usuario.getNombreCompleto()+" - "+usuario.getRol());
+        JLabel titulo = new JLabel("  SISTEMA DE GESTIÓN TEXTIL     |     " + usuario.getNombreCompleto() + " - " + usuario.getRol());
         titulo.setForeground(Color.WHITE);
         titulo.setFont(new Font("Arial", Font.BOLD, 16));
-        top.add(titulo);
+        JButton cambiar = new JButton("Cambiar de usuario");
+        cambiar.addActionListener(e -> cambiarUsuario());
+        JPanel derecha = new JPanel();
+        derecha.setOpaque(false);
+        derecha.add(cambiar);
+        top.add(titulo, BorderLayout.CENTER);
+        top.add(derecha, BorderLayout.EAST);
         add(top, BorderLayout.NORTH);
-        tabs=new JTabbedPane();
-        String rol=usuario.getRol();
-        if(rol.equals("Administrador")) {
+
+        tabs = new JTabbedPane();
+        String rol = usuario.getRol();
+        if (rol.equals(Empleado.ROL_ADMIN)) {
             tabs.add("Empleados", panelEmpleados());
             tabs.add("Prendas", panelPrendas());
             tabs.add("Inventario", panelInventario());
             tabs.add("Clientes", panelClientes());
             tabs.add("Pedidos", panelPedidos());
             tabs.add("Reportes", panelReportes());
-        } else if(rol.equals("Ejecutivo de Ventas")) {
+        } else if (rol.equals(Empleado.ROL_VENTAS)) {
             tabs.add("Clientes", panelClientes());
             tabs.add("Pedidos", panelPedidos());
             tabs.add("Reportes", panelReportes());
@@ -47,7 +59,29 @@ public class Interfaz extends JFrame {
             tabs.add("Producción", panelProduccion());
             tabs.add("Inventario", panelInventario());
         }
+        // Al cambiar de pestaña se actualizan las tablas (por ejemplo, el stock de tela)
+        tabs.addChangeListener(e -> refrescar());
         add(tabs, BorderLayout.CENTER);
+    }
+
+    /**
+     * Pide las credenciales del nuevo usuario. Si son correctas, abre su ventana y cierra la actual.
+     * Si cancela o se equivoca, la sesión actual sigue abierta. Los datos del sistema no se pierden.
+     */
+    private void cambiarUsuario() {
+        Empleado nuevo = Main.pedirLogin(this, sistema, "Cambiar de usuario");
+        if (nuevo == null) return;
+        new Interfaz(sistema, nuevo).setVisible(true);
+        dispose();
+    }
+
+    private void refrescar() {
+        if (mEmpleados != null) actualizarEmpleados();
+        if (mPrendas != null) actualizarPrendas();
+        if (mClientes != null) actualizarClientes();
+        if (mTelas != null) actualizarInventario();
+        if (mPedidos != null) actualizarPedidos();
+        if (mProduccion != null) actualizarProduccion();
     }
 
     private JPanel base() {
@@ -56,296 +90,347 @@ public class Interfaz extends JFrame {
 
     private DefaultTableModel modelo(String... cols) {
         return new DefaultTableModel(cols, 0) {
+            @Override
             public boolean isCellEditable(int r, int c) {
                 return false;
             }
         };
     }
 
+    // ---------- Empleados ----------
+
     private JPanel panelEmpleados() {
-        DefaultTableModel m=modelo("DNI", "Nombre", "Usuario", "Rol");
-        JTable t=new JTable(m);
-        actualizarEmpleados(m);
-        JPanel p=base();
-        p.add(new JScrollPane(t));
-        JButton b=new JButton("Registrar empleado");
-        b.addActionListener(e-> {
+        mEmpleados = modelo("DNI", "Nombre", "Usuario", "Rol");
+        JPanel p = base();
+        p.add(new JScrollPane(new JTable(mEmpleados)));
+        JButton b = new JButton("Registrar empleado");
+        b.addActionListener(e -> {
             try {
-                String dni=ask("DNI"), nom=ask("Nombres"), ape=ask("Apellidos"), u=ask("Usuario"), cl=ask("Contraseña");
-                String[] roles= {
-                    "Administrador", "Ejecutivo de Ventas", "Jefe de Producción"
-                };
-                String r=(String)JOptionPane.showInputDialog(this, "Rol", "Rol", 3, null, roles, roles[1]);
-                if(r==null)return;
+                String dni = ask("DNI"), nom = ask("Nombres"), ape = ask("Apellidos"), u = ask("Usuario");
+                String cl = askClave("Contraseña");
+                String r = elegir("Rol", Empleado.ROLES, Empleado.ROL_VENTAS);
                 sistema.agregarEmpleado(new Empleado(dni, nom, ape, u, cl, r));
-                actualizarEmpleados(m);
-            } catch(Exception ex) {
+                actualizarEmpleados();
+            } catch (Exception ex) {
                 error(ex);
             }
         });
         p.add(b, BorderLayout.SOUTH);
+        actualizarEmpleados();
         return p;
     }
 
-    private void actualizarEmpleados(DefaultTableModel m) {
-        m.setRowCount(0);
-        for(int i=0;i<sistema.nEmpleados;i++) {
-            Empleado x=sistema.empleados[i];
-            m.addRow(new Object[] {
-                x.getDni(), x.getNombreCompleto(), x.getUsuario(), x.getRol()
-            });
+    private void actualizarEmpleados() {
+        mEmpleados.setRowCount(0);
+        for (int i = 0; i < sistema.nEmpleados; i++) {
+            Empleado x = sistema.empleados[i];
+            mEmpleados.addRow(new Object[]{x.getDni(), x.getNombreCompleto(), x.getUsuario(), x.getRol()});
         }
     }
 
+    // ---------- Prendas ----------
+
     private JPanel panelPrendas() {
-        DefaultTableModel m=modelo("Código", "Nombre", "Tipo", "Tela", "Precio", "Estado");
-        JTable t=new JTable(m);
-        actualizarPrendas(m);
-        JPanel p=base();
+        mPrendas = modelo("Código", "Nombre", "Tipo", "Tela", "Precio", "Estado");
+        JTable t = new JTable(mPrendas);
+        JPanel p = base();
         p.add(new JScrollPane(t));
-        JButton b=new JButton("Registrar modelo");
-        b.addActionListener(e-> {
+        JButton b = new JButton("Registrar modelo");
+        b.addActionListener(e -> {
             try {
-                String cod=ask("Código"), nom=ask("Nombre"), tipo=(String)JOptionPane.showInputDialog(this, "Tipo", "Prenda", 3, null, new String[] {
-                    "Polo", "Jean", "Casaca"
-                }, "Polo"), tela=ask("Tela principal (Jersey Algodón Pima / Denim / Taslan)");
-                double s=num("Consumo talla S"), mm=num("Consumo talla M"), l=num("Consumo talla L"), xl=num("Consumo talla XL");
-                int min=(int)num("Minutos de confección");
-                double pv=num("Precio de venta"), ct=num("Costo por metro"), cc=num("Costo de costura");
-                Prenda x;
-                if(tipo.equals("Polo"))x=new Polo(cod, nom, tela, s, mm, l, xl, min, pv, ct, cc, "Activo");
-                else if(tipo.equals("Jean"))x=new Jean(cod, nom, tela, s, mm, l, xl, min, pv, ct, cc, num("Costo de lavado"), "Activo");
-                else x=new Casaca(cod, nom, tela, s, mm, l, xl, min, pv, ct, cc, num("Costo de forro"), num("Costo de avíos"), "Activo");
-                sistema.agregarPrenda(x);
-                actualizarPrendas(m);
-            } catch(Exception ex) {
+                if (sistema.nTelas == 0) throw new IllegalStateException("Registre una tela en Inventario primero");
+                String cod = ask("Código"), nom = ask("Nombre");
+                String tipo = elegir("Tipo", new String[]{"Polo", "Jean", "Casaca"}, "Polo");
+                String[] tiposTela = new String[sistema.nTelas];
+                for (int i = 0; i < tiposTela.length; i++) tiposTela[i] = sistema.telas[i].getTipo();
+                String tela = elegir("Tela principal", tiposTela, tiposTela[0]);
+                double cs = num("Consumo talla S"), cm = num("Consumo talla M"), cl = num("Consumo talla L"), cxl = num("Consumo talla XL");
+                int min = entero("Minutos de confección");
+                double pv = num("Precio de venta"), ct = num("Costo por metro"), cc = num("Costo de costura");
+                Prenda nueva;
+                if (tipo.equals("Polo")) {
+                    nueva = new Polo(cod, nom, tela, cs, cm, cl, cxl, min, pv, ct, cc, Prenda.ACTIVO);
+                } else if (tipo.equals("Jean")) {
+                    nueva = new Jean(cod, nom, tela, cs, cm, cl, cxl, min, pv, ct, cc, num("Costo de lavado"), Prenda.ACTIVO);
+                } else {
+                    nueva = new Casaca(cod, nom, tela, cs, cm, cl, cxl, min, pv, ct, cc, num("Costo de forro"), num("Costo de avíos"), Prenda.ACTIVO);
+                }
+                sistema.agregarPrenda(nueva);
+                actualizarPrendas();
+            } catch (Exception ex) {
                 error(ex);
             }
         });
-        JButton d=new JButton("Descontinuar seleccionado");
-        d.addActionListener(e-> {
-            int r=t.getSelectedRow();
-            if(r>=0) {
-                sistema.prendas[r].setEstado("Descontinuado");
-                actualizarPrendas(m);
+        JButton d = new JButton("Descontinuar seleccionado");
+        d.addActionListener(e -> {
+            int fila = t.getSelectedRow();
+            if (fila < 0) {
+                error(new IllegalArgumentException("Seleccione una prenda"));
+                return;
             }
+            sistema.prendas[fila].setEstado(Prenda.DESCONTINUADO);
+            actualizarPrendas();
         });
-        JPanel bs=new JPanel();
+        JPanel bs = new JPanel();
         bs.add(b);
         bs.add(d);
         p.add(bs, BorderLayout.SOUTH);
+        actualizarPrendas();
         return p;
     }
 
-    private void actualizarPrendas(DefaultTableModel m) {
-        m.setRowCount(0);
-        for(int i=0;i<sistema.nPrendas;i++) {
-            Prenda x=sistema.prendas[i];
-            m.addRow(new Object[] {
-                x.getCodigo(), x.getNombre(), x.getTipo(), x.getTela(), x.getPrecioVenta(), x.getEstado()
-            });
+    private void actualizarPrendas() {
+        mPrendas.setRowCount(0);
+        for (int i = 0; i < sistema.nPrendas; i++) {
+            Prenda x = sistema.prendas[i];
+            mPrendas.addRow(new Object[]{x.getCodigo(), x.getNombre(), x.getTipo(), x.getTela(), String.format("%.2f", x.getPrecioVenta()), x.getEstado()});
         }
     }
 
+    // ---------- Clientes ----------
+
     private JPanel panelClientes() {
-        DefaultTableModel m=modelo("Documento", "Nombre/Razón social", "Tipo", "Teléfono");
-        JTable t=new JTable(m);
-        actualizarClientes(m);
-        JPanel p=base();
-        p.add(new JScrollPane(t));
-        JButton b=new JButton("Registrar cliente");
-        b.addActionListener(e-> {
+        mClientes = modelo("Documento", "Nombre/Razón social", "Tipo", "Teléfono");
+        JPanel p = base();
+        p.add(new JScrollPane(new JTable(mClientes)));
+        JButton b = new JButton("Registrar cliente");
+        b.addActionListener(e -> {
             try {
-                String doc=ask("DNI o RUC"), nom=ask("Nombres o razón social"), tel=ask("Teléfono"), correo=ask("Correo"), dir=ask("Dirección");
-                String tipo=(String)JOptionPane.showInputDialog(this, "Tipo", "Cliente", 3, null, new String[] {
-                    "Minorista", "Mayorista", "Institucional"
-                }, "Minorista");
-                if(tipo==null)return;
-                Cliente c=tipo.equals("Minorista")?new Minorista(doc, nom, tel, correo, dir):tipo.equals("Mayorista")?new Mayorista(doc, nom, tel, correo, dir):new Institucional(doc, nom, tel, correo, dir);
+                String doc = ask("DNI o RUC"), nom = ask("Nombres o razón social"), tel = ask("Teléfono"), correo = ask("Correo"), dir = ask("Dirección");
+                String tipo = elegir("Tipo", new String[]{"Minorista", "Mayorista", "Institucional"}, "Minorista");
+                Cliente c;
+                if (tipo.equals("Minorista")) c = new Minorista(doc, nom, tel, correo, dir);
+                else if (tipo.equals("Mayorista")) c = new Mayorista(doc, nom, tel, correo, dir);
+                else c = new Institucional(doc, nom, tel, correo, dir);
                 sistema.agregarCliente(c);
-                actualizarClientes(m);
-            } catch(Exception ex) {
+                actualizarClientes();
+            } catch (Exception ex) {
                 error(ex);
             }
         });
         p.add(b, BorderLayout.SOUTH);
+        actualizarClientes();
         return p;
     }
 
-    private void actualizarClientes(DefaultTableModel m) {
-        m.setRowCount(0);
-        for(int i=0;i<sistema.nClientes;i++) {
-            Cliente x=sistema.clientes[i];
-            m.addRow(new Object[] {
-                x.getDocumento(), x.getNombre(), x.getTipo(), x.telefono
-            });
+    private void actualizarClientes() {
+        mClientes.setRowCount(0);
+        for (int i = 0; i < sistema.nClientes; i++) {
+            Cliente x = sistema.clientes[i];
+            mClientes.addRow(new Object[]{x.getDocumento(), x.getNombre(), x.getTipo(), x.getTelefono()});
         }
     }
 
+    // ---------- Inventario ----------
+
     private JPanel panelInventario() {
-        DefaultTableModel mt=modelo("Código", "Tipo de tela", "Color", "Stock (m)", "Costo/m");
-        DefaultTableModel mi=modelo("Código", "Insumo", "Stock", "Mínimo");
-        JTable tt=new JTable(mt), ti=new JTable(mi);
-        actualizarInventario(mt, mi);
-        JTabbedPane sub=new JTabbedPane();
-        sub.add("Telas", new JScrollPane(tt));
-        sub.add("Insumos", new JScrollPane(ti));
-        JPanel p=base();
+        mTelas = modelo("Código", "Tipo de tela", "Color", "Stock (m)", "Costo/m");
+        mInsumos = modelo("Código", "Insumo", "Stock", "Mínimo");
+        JTabbedPane sub = new JTabbedPane();
+        sub.add("Telas", new JScrollPane(new JTable(mTelas)));
+        sub.add("Insumos", new JScrollPane(new JTable(mInsumos)));
+        JPanel p = base();
         p.add(sub);
-        JButton bt=new JButton("Agregar tela"), bi=new JButton("Agregar insumo");
-        bt.addActionListener(e-> {
+        JButton bt = new JButton("Agregar tela");
+        JButton bi = new JButton("Agregar insumo");
+        bt.addActionListener(e -> {
             try {
                 sistema.agregarTela(new Tela(ask("Código"), ask("Tipo de tela"), ask("Color"), num("Metros en stock"), num("Costo por metro")));
-                actualizarInventario(mt, mi);
-            } catch(Exception ex) {
+                actualizarInventario();
+            } catch (Exception ex) {
                 error(ex);
             }
         });
-        bi.addActionListener(e-> {
+        bi.addActionListener(e -> {
             try {
-                sistema.agregarInsumo(new Insumo(ask("Código"), ask("Nombre"), (int)num("Stock"), (int)num("Stock mínimo"), num("Costo unitario")));
-                actualizarInventario(mt, mi);
-            } catch(Exception ex) {
+                sistema.agregarInsumo(new Insumo(ask("Código"), ask("Nombre"), entero("Stock"), entero("Stock mínimo"), num("Costo unitario")));
+                actualizarInventario();
+            } catch (Exception ex) {
                 error(ex);
             }
         });
-        JPanel bs=new JPanel();
+        JPanel bs = new JPanel();
         bs.add(bt);
         bs.add(bi);
         p.add(bs, BorderLayout.SOUTH);
+        actualizarInventario();
         return p;
     }
 
-    private void actualizarInventario(DefaultTableModel a, DefaultTableModel b) {
-        a.setRowCount(0);
-        for(int i=0;i<sistema.nTelas;i++) {
-            Tela x=sistema.telas[i];
-            a.addRow(new Object[] {
-                x.codigo, x.tipo, x.color, x.stock, x.costoMetro
-            });
+    private void actualizarInventario() {
+        mTelas.setRowCount(0);
+        for (int i = 0; i < sistema.nTelas; i++) {
+            Tela x = sistema.telas[i];
+            mTelas.addRow(new Object[]{x.getCodigo(), x.getTipo(), x.getColor(), String.format("%.2f", x.getStock()), x.getCostoMetro()});
         }
-        b.setRowCount(0);
-        for(int i=0;i<sistema.nInsumos;i++) {
-            Insumo x=sistema.insumos[i];
-            b.addRow(new Object[] {
-                x.codigo, x.nombre, x.stock, x.stockMinimo
-            });
+        mInsumos.setRowCount(0);
+        for (int i = 0; i < sistema.nInsumos; i++) {
+            Insumo x = sistema.insumos[i];
+            mInsumos.addRow(new Object[]{x.getCodigo(), x.getNombre(), x.getStock(), x.getStockMinimo()});
         }
     }
+
+    // ---------- Pedidos (ventas) ----------
 
     private JPanel panelPedidos() {
-        DefaultTableModel m=modelo("N°", "Cliente", "Cantidad", "Estado", "Entrega", "Total S/");
-        JTable t=new JTable(m);
-        actualizarPedidos(m);
-        JPanel p=base();
-        p.add(new JScrollPane(t));
-        JButton b=new JButton("Registrar pedido");
-        b.addActionListener(e-> {
+        mPedidos = modelo("N°", "Cliente", "Cantidad", "Estado", "Entrega", "Total S/");
+        JPanel p = base();
+        p.add(new JScrollPane(new JTable(mPedidos)));
+        JButton b = new JButton("Registrar pedido");
+        b.addActionListener(e -> {
             try {
-                if(sistema.nClientes==0||sistema.nPrendas==0)throw new Exception("Registre clientes y prendas primero");
-                String[] cs=new String[sistema.nClientes];
-                for(int i=0;i<cs.length;i++)cs[i]=sistema.clientes[i].getDocumento()+" - "+sistema.clientes[i].getNombre();
-                String sel=(String)JOptionPane.showInputDialog(this, "Cliente", "Nuevo pedido", 3, null, cs, cs[0]);
-                if(sel==null)return;
-                Cliente c=sistema.clientes[0];
-                for(int i=0;i<sistema.nClientes;i++)if(sel.startsWith(sistema.clientes[i].getDocumento()))c=sistema.clientes[i];
-                LocalDate fecha=LocalDate.parse(ask("Fecha de entrega (AAAA-MM-DD)"));
-                String[] ps=new String[sistema.nPrendas];
-                for(int i=0;i<ps.length;i++)ps[i]=sistema.prendas[i].getCodigo()+" - "+sistema.prendas[i].getNombre()+" ("+sistema.prendas[i].getEstado()+")";
-                String sp=(String)JOptionPane.showInputDialog(this, "Modelo", "Detalle", 3, null, ps, ps[0]);
-                if(sp==null)return;
-                Prenda pr=sistema.prendas[0];
-                for(int i=0;i<sistema.nPrendas;i++)if(sp.startsWith(sistema.prendas[i].getCodigo()))pr=sistema.prendas[i];
-                String talla=(String)JOptionPane.showInputDialog(this, "Talla", "Talla", 3, null, new String[] {
-                    "S", "M", "L", "XL"
-                }, "M");
-                String color=ask("Color" );
-                int q=(int)num("Cantidad de prendas");
-                boolean logo=JOptionPane.showConfirmDialog(this, "¿Incluye logo?", "Logo", JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION;
-                DetallePedido[] ds= {
-                    new DetallePedido(pr, talla, color, q)
-                };
-                Pedido pedido=sistema.registrarPedido(c, fecha, ds, 1, logo);
-                actualizarPedidos(m);
-                JOptionPane.showMessageDialog(this, "Pedido registrado: "+pedido+"\nTotal estimado: S/ "+String.format("%.2f", pedido.total()));
-            } catch(Exception ex) {
+                if (sistema.nClientes == 0 || sistema.nPrendas == 0) throw new IllegalStateException("Registre clientes y prendas primero");
+
+                String[] cs = new String[sistema.nClientes];
+                for (int i = 0; i < cs.length; i++) cs[i] = sistema.clientes[i].getDocumento() + " - " + sistema.clientes[i].getNombre();
+                Cliente cliente = sistema.clientes[posicion(cs, elegir("Cliente", cs, cs[0]))];
+
+                LocalDate fecha = LocalDate.parse(ask("Fecha de entrega (AAAA-MM-DD)"));
+
+                String[] ps = new String[sistema.nPrendas];
+                for (int i = 0; i < ps.length; i++) {
+                    Prenda x = sistema.prendas[i];
+                    ps[i] = x.getCodigo() + " - " + x.getNombre() + " (" + x.getEstado() + ")";
+                }
+                Prenda prenda = sistema.prendas[posicion(ps, elegir("Modelo", ps, ps[0]))];
+
+                String talla = elegir("Talla", new String[]{"S", "M", "L", "XL"}, "M");
+                String color = ask("Color");
+                int cantidad = entero("Cantidad de prendas");
+                boolean logo = JOptionPane.showConfirmDialog(this, "¿Incluye logo?", "Logo", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION;
+
+                DetallePedido[] detalles = {new DetallePedido(prenda, talla, color, cantidad)};
+                Pedido pedido = sistema.registrarPedido(cliente, fecha, detalles, logo);
+                actualizarPedidos();
+                JOptionPane.showMessageDialog(this, "Pedido registrado: " + pedido + "\nTotal estimado: S/ " + String.format("%.2f", pedido.total()));
+            } catch (Exception ex) {
                 error(ex);
             }
         });
         p.add(b, BorderLayout.SOUTH);
+        actualizarPedidos();
         return p;
     }
 
-    private void actualizarPedidos(DefaultTableModel m) {
-        m.setRowCount(0);
-        for(int i=0;i<sistema.nPedidos;i++) {
-            Pedido x=sistema.pedidos[i];
-            m.addRow(new Object[] {
-                x.getNumero(), x.getCliente().getNombre(), x.cantidad(), x.getEstado(), x.getEntrega(), String.format("%.2f", x.total())
-            });
+    private void actualizarPedidos() {
+        mPedidos.setRowCount(0);
+        for (int i = 0; i < sistema.nPedidos; i++) {
+            Pedido x = sistema.pedidos[i];
+            mPedidos.addRow(new Object[]{x.getNumero(), x.getCliente().getNombre(), x.cantidad(), x.getEstado(), x.getEntrega(), String.format("%.2f", x.total())});
         }
     }
+
+    // ---------- Producción ----------
 
     private JPanel panelProduccion() {
-        DefaultTableModel m=modelo("N°", "Cliente", "Cantidad", "Estado", "Entrega");
-        JTable t=new JTable(m);
-        actualizarProduccion(m);
-        JPanel p=base();
+        mProduccion = modelo("N°", "Cliente", "Cantidad", "Estado", "Entrega");
+        JTable t = new JTable(mProduccion);
+        JPanel p = base();
         p.add(new JScrollPane(t));
-        JButton b=new JButton("Avanzar etapa del pedido seleccionado");
-        b.addActionListener(e-> {
+        JButton b = new JButton("Avanzar etapa del pedido seleccionado");
+        b.addActionListener(e -> {
             try {
-                int r=t.getSelectedRow();
-                if(r<0)throw new Exception("Seleccione un pedido");
-                Pedido x=sistema.pedidos[r];
-                String[] estados= {
-                    "Confirmado", "En Corte", "En Confección", "En Acabado", "Listo para Despacho", "Entregado", "Cancelado"
-                };
-                String est=(String)JOptionPane.showInputDialog(this, "Nuevo estado", "Producción", 3, null, estados, estados[0]);
-                if(est==null)return;
-                sistema.cambiarEstado(x, est);
-                actualizarProduccion(m);
-                JOptionPane.showMessageDialog(this, "Historial: "+x.historial());
-            } catch(Exception ex) {
+                int fila = t.getSelectedRow();
+                if (fila < 0) throw new IllegalArgumentException("Seleccione un pedido");
+                Pedido pedido = sistema.pedidos[fila];
+                String siguiente = pedido.siguienteEtapa();
+                if (siguiente == null) throw new IllegalStateException("El pedido ya está cerrado");
+                String nuevo = elegir("Nuevo estado", new String[]{siguiente, Pedido.CANCELADO}, siguiente);
+                sistema.cambiarEstado(pedido, nuevo);
+                refrescar(); // también actualiza el stock de tela en Inventario
+                JOptionPane.showMessageDialog(this, "Historial: " + pedido.historial());
+            } catch (Exception ex) {
                 error(ex);
             }
         });
         p.add(b, BorderLayout.SOUTH);
+        actualizarProduccion();
         return p;
     }
 
-    private void actualizarProduccion(DefaultTableModel m) {
-        m.setRowCount(0);
-        for(int i=0;i<sistema.nPedidos;i++) {
-            Pedido x=sistema.pedidos[i];
-            m.addRow(new Object[] {
-                x.getNumero(), x.getCliente().getNombre(), x.cantidad(), x.getEstado(), x.getEntrega()
-            });
+    private void actualizarProduccion() {
+        mProduccion.setRowCount(0);
+        for (int i = 0; i < sistema.nPedidos; i++) {
+            Pedido x = sistema.pedidos[i];
+            mProduccion.addRow(new Object[]{x.getNumero(), x.getCliente().getNombre(), x.cantidad(), x.getEstado(), x.getEntrega()});
         }
     }
 
+    // ---------- Reportes ----------
+
     private JPanel panelReportes() {
-        JPanel p=base();
-        JTextArea a=new JTextArea();
-        a.setEditable(false);
-        JButton b=new JButton("Generar reporte de stock");
-        b.addActionListener(e->a.setText(sistema.reporteStock()));
+        JPanel p = base();
+        JTextArea area = new JTextArea();
+        area.setEditable(false);
+        JButton b = new JButton("Generar reporte de stock");
+        b.addActionListener(e -> area.setText(sistema.reporteStock()));
         p.add(b, BorderLayout.NORTH);
-        p.add(new JScrollPane(a));
+        p.add(new JScrollPane(area));
         return p;
     }
 
+    // ---------- Ayudas para pedir datos ----------
+
     private String ask(String s) {
-        String x=JOptionPane.showInputDialog(this, s);
-        if(x==null)throw new IllegalArgumentException("Operación cancelada");
-        if(x.trim().isEmpty())throw new IllegalArgumentException("El campo "+s+" es obligatorio");
+        String x = JOptionPane.showInputDialog(this, s);
+        if (x == null) throw new IllegalArgumentException(CANCELADO);
+        if (x.trim().isEmpty()) throw new IllegalArgumentException("El campo " + s + " es obligatorio");
         return x.trim();
     }
-    private double num(String s) {
-        return Double.parseDouble(ask(s));
-    }
-    private void error(Exception e) {
-        JOptionPane.showMessageDialog(this, e.getMessage(), "Validación", JOptionPane.ERROR_MESSAGE);
+
+    /** Igual que ask, pero oculta lo que se escribe (para contraseñas). */
+    private String askClave(String s) {
+        JPasswordField campo = new JPasswordField();
+        int op = JOptionPane.showConfirmDialog(this, new Object[]{s + ":", campo}, s, JOptionPane.OK_CANCEL_OPTION);
+        if (op != JOptionPane.OK_OPTION) throw new IllegalArgumentException(CANCELADO);
+        String clave = new String(campo.getPassword());
+        if (clave.trim().isEmpty()) throw new IllegalArgumentException("El campo " + s + " es obligatorio");
+        return clave;
     }
 
+    private double num(String s) {
+        String texto = ask(s);
+        double x;
+        try {
+            x = Double.parseDouble(texto);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("El campo " + s + " debe ser un número");
+        }
+        if (x < 0) throw new IllegalArgumentException("El campo " + s + " no puede ser negativo");
+        return x;
+    }
+
+    private int entero(String s) {
+        String texto = ask(s);
+        int x;
+        try {
+            x = Integer.parseInt(texto);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("El campo " + s + " debe ser un número entero");
+        }
+        if (x < 0) throw new IllegalArgumentException("El campo " + s + " no puede ser negativo");
+        return x;
+    }
+
+    /** Muestra una lista para elegir. Si cancela, corta la operación. */
+    private String elegir(String titulo, String[] opciones, String porDefecto) {
+        String r = (String) JOptionPane.showInputDialog(this, titulo, titulo, JOptionPane.QUESTION_MESSAGE, null, opciones, porDefecto);
+        if (r == null) throw new IllegalArgumentException(CANCELADO);
+        return r;
+    }
+
+    private int posicion(String[] lista, String valor) {
+        for (int i = 0; i < lista.length; i++) {
+            if (lista[i].equals(valor)) return i;
+        }
+        return -1;
+    }
+
+    private void error(Exception e) {
+        String msg = e.getMessage();
+        if (e instanceof DateTimeParseException) msg = "La fecha debe tener el formato AAAA-MM-DD";
+        if (msg == null) msg = "Ocurrió un error inesperado";
+        if (msg.equals(CANCELADO)) return; // si canceló, no se muestra ningún mensaje
+        JOptionPane.showMessageDialog(this, msg, "Validación", JOptionPane.ERROR_MESSAGE);
+    }
 }
